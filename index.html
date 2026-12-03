@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <script>/* tự cập nhật: nếu đã tải bản mới (lưu trong máy qua Android) thì chạy bản đó */
-window.__BV=24;
+window.__BV=25;
 (function(){if(window.__HOT||!window.Android||!Android.updGet)return;try{var u=Android.updGet();if(!u)return;
 var m=/const APP_VERSION = "[^"(]*\((\d+)\)";/.exec(u),v=m?+m[1]:0;
 if(v<=window.__BV){Android.updClear();localStorage.removeItem('upd_try');return}
@@ -348,6 +348,13 @@ details.grp .inner{padding:0 0 10px}
 .set .t{flex:1;min-width:0}
 .set b{display:block;font-weight:600}
 .set span{font-size:14px;color:var(--muted)}
+.auto-row{align-items:flex-start}
+.auto-row .ic{margin-top:2px}
+.auto-row .aw{display:block;line-height:1.35;margin-top:2px}
+.auto-row .anx{display:inline;color:var(--ink,#222);font-weight:700}
+.auto-row .aamt{text-align:right;white-space:nowrap}
+.auto-row .aamt b{font-size:17px}
+.auto-row .aamt small{display:block;font-size:12px;color:var(--muted)}
 .check{display:flex;align-items:center;gap:12px;font-size:17px;margin:14px 0}
 .check input{width:24px;height:24px;accent-color:var(--green)}
 
@@ -413,7 +420,7 @@ html[data-fs="3"] main, html[data-fs="3"] nav.tabs, html[data-fs="3"] .topbar, h
 <input type="file" id="filepick" accept=".json,application/json" style="display:none">
 <script>
 "use strict";
-const APP_VERSION = "4.3 (24)";
+const APP_VERSION = "4.4 (25)";
 
 const GROUPS = {
   song:  {name:"Sống còn",      e:"🍚", color:"#3fa36b", soft:"#e4f4ea", ink:"#1f5e3c", hint:"Cố định, ăn uống, sức khoẻ, đi lại"},
@@ -460,7 +467,8 @@ const DEFAULT_CATS = [
   {code:"C17",name:"Trả nợ",type:"chi",group:"dedanh",e:"💳"},
   {code:"C15",name:"Gửi về Việt Nam",type:"chi",group:"dedanh",e:"💌"},
   {code:"C29",name:"Vốn buôn bán",type:"chi",group:"dedanh",e:"💼"},
-  {code:"C30",name:"Học bà Tây (Win)",type:"chi",group:"vanhoa",fixed:true,e:"📚",auto:{amount:300,freq:"weekly",weekday:0,startDate:"2026-11-08",person:"Bố",skip:[],day:1,days:[1],start:"2099-12"}}
+  {code:"C30",name:"Học bà Tây (Win)",type:"chi",group:"vanhoa",fixed:true,e:"📚",auto:{amount:300,freq:"weekly",weekday:0,startDate:"2026-11-08",person:"Bố",skip:[],day:1,days:[1],start:"2099-12"}},
+  {code:"C40",name:"Tiền ăn Win",type:"chi",group:"song",fixed:true,e:"🍱",auto:{amount:900,day:14,days:[14],person:"Win",start:"2026-12",off:[7,8]}}
 ];
 const DEFAULT_PLACES = ["Tam Đa","Lidl","Albert","Kaufland","Action","Chợ Sapa","Alza","Datart","Siêu thị khác","Nơi khác"];
 const PERSON_E = {"Bố":"👨","Mẹ":"👩","Xu":"👩‍🎓","Win":"👧","Ông":"👴","Bà":"👵"};
@@ -628,7 +636,10 @@ const isWeekly = a => !!(a && a.freq==="weekly");
 const WEEKDAYS = ["Chủ nhật","Thứ hai","Thứ ba","Thứ tư","Thứ năm","Thứ sáu","Thứ bảy"];
 function addDaysStr(d,n){ const t=new Date(d+"T00:00:00"); t.setDate(t.getDate()+n); return ds(t); }
 const autoPaused = a => { const k=(a&&a.skip)||[]; return k.length>0 && k[k.length-1].to==null; };
-const isSkipped = (a,d) => (a.skip||[]).some(x=>d>=x.from && (x.to==null || d<x.to));
+const isSkipped = (a,d) => (a.skip||[]).some(x=>d>=x.from && (x.to==null || d<x.to)) || autoOff(a,d);
+// Tháng nghỉ lặp lại mỗi năm (ví dụ nghỉ hè tháng 7, 8): tháng đó không trừ.
+const autoOffList = a => (a && Array.isArray(a.off)) ? a.off.map(Number).filter(x=>x>=1&&x<=12).sort((x,y)=>x-y) : [];
+const autoOff = (a,m) => !!m && autoOffList(a).includes(Number(String(m).slice(5,7)));
 function weeklyDates(a, from, to){
   const out=[]; if(!a || !a.startDate) return out;
   const t=new Date(a.startDate+"T00:00:00"); while(t.getDay()!==(Number(a.weekday)||0)) t.setDate(t.getDate()+1);
@@ -660,6 +671,7 @@ function runAuto(){
     }
     let m=c.auto.start||cm, guard=0;
     while(m<=cm && guard++<240){
+      if(autoOff(c.auto,m)){ m=shiftMonth(m,1); continue; }
       const A=autoAt(c.auto,m);
       autoDays(A).forEach((day,i)=>{
         const sfx=i===0?"":"-"+day;
@@ -684,8 +696,31 @@ const autoDaysText = a => autoDays(a).join(", ");
 const autoMonthly = (a,m) => {
   if(!a) return 0;
   if(isWeekly(a)){ if(m) return a.amount*weeklyDates(a, m+"-01", m+"-"+pad(daysInMonth(m))).length; return autoPaused(a)?0:a.amount*52/12; }
+  if(m && autoOff(a,m)) return 0;
   const A=autoAt(a,m||thisMonth()); return A.amount*autoDays(A).length;
 };
+function autoWhen(a,m){
+  if(!a) return "";
+  const off=autoOffList(a), offT=off.length?" · nghỉ tháng "+off.join(", "):"";
+  if(isWeekly(a)) return WEEKDAYS[Number(a.weekday)||0]+" hằng tuần"+offT+(autoPaused(a)?" · ⏸ đang tạm dừng":"");
+  const A=autoAt(a,m||thisMonth());
+  return "Ngày "+autoDaysText(A)+" hằng tháng"+offT+(!m&&a.then&&thisMonth()<a.then.from?" · từ tháng "+Number(a.then.from.split("-")[1])+": ngày "+a.then.days.join(", ")+" ("+fmt(a.then.amount)+")":"");
+}
+// Ngày trừ kế tiếp (sau hôm nay). Không có thì trả "".
+function autoNext(a){
+  if(!a || !(a.amount>0)) return "";
+  const t=todayStr();
+  if(isWeekly(a)){ if(autoPaused(a)) return ""; const L=weeklyDates(a, addDaysStr(t,1), addDaysStr(t,400)); return L[0]||""; }
+  let m=thisMonth(); if(a.start && a.start>m) m=a.start;
+  for(let g=0; g<24; g++, m=shiftMonth(m,1)){
+    if(autoOff(a,m)) continue;
+    const A=autoAt(a,m);
+    const d=autoDays(A).map(x=>m+"-"+pad(Math.min(x,daysInMonth(m)))).find(x=>x>t);
+    if(d) return d;
+  }
+  return "";
+}
+const autoAmtAt = (a,d) => isWeekly(a) ? a.amount : autoAt(a,monthOf(d)).amount;
 function toggleAutoPause(code){
   const c=cat(code); if(!c || !isWeekly(c.auto)) return null;
   const a=c.auto; a.skip=a.skip||[];
@@ -698,8 +733,9 @@ function parseDays(raw){
   const ds=[...new Set(parts.map(x=>Math.round(Number(x))))].sort((a,b)=>a-b);
   return ds.every(d=>d>=1&&d<=28) ? ds : false;
 }
-function makeAuto(prev, amount, days, person, start){
-  return {amount, day:days[0], days, person, start, ...(prev&&prev.then?{then:prev.then}:{})};
+function makeAuto(prev, amount, days, person, start, off){
+  const o = off!==undefined ? off : (prev&&Array.isArray(prev.off)?prev.off:[]);
+  return {amount, day:days[0], days, person, start, ...(o.length?{off:o.slice()}:{}), ...(prev&&prev.then?{then:prev.then}:{})};
 }
 
 /* ---------- mạng ---------- */
@@ -1270,8 +1306,7 @@ function vBreak(){
     const exp=c=>c.auto&&c.auto.amount>0?autoMonthly(c.auto,m):(Number(S.budget.fixed[c.code])||0);
     const paid=c=>S.entries.filter(e=>e.type==="chi"&&e.code===c.code&&monthOf(e.date)===m).reduce((a,e)=>a+e.amount,0);
     const fx=S.cats.filter(c=>c.type==="chi"&&c.fixed&&!c.hidden).map(c=>({c,x:exp(c),p:paid(c)})).filter(o=>o.x>0||o.p>0);
-    const when=c=>{ if(!(c.auto&&c.auto.amount>0)) return "chưa đặt lịch tự trừ"; if(isWeekly(c.auto)) return WEEKDAYS[Number(c.auto.weekday)||0]+" hằng tuần";
-      return "ngày "+autoDaysText(autoAt(c.auto,m))+" hằng tháng"; };
+    const when=c=>{ if(!(c.auto&&c.auto.amount>0)) return "chưa đặt lịch tự trừ"; return autoWhen(c.auto,m).toLowerCase(); };
     html=head("Sắp phải trả","Còn phải trừ trong "+monthLabel(m))+`
       <div class="hint">Là các khoản <b>bắt buộc</b> của tháng mà app thấy <b>chưa trừ đủ</b>: khoản cố định (tiền nhà, bảo hiểm, xăng, học…) và các quỹ để dành. Tiền ăn, mua sắm không tính vì thay đổi mỗi ngày.</div>
       <div class="card"><h2 style="margin:0 0 6px">🏠 Khoản cố định</h2>
@@ -2370,10 +2405,11 @@ function vSettings(){
     <h2 id="auto">🔁 Tự động trừ mỗi tháng</h2>
     <div class="card" id="autoList">
       <p class="muted" style="margin-top:0">Đến ngày, app tự ghi khoản này vào sổ, không cần nhập tay.</p>
-      ${autoCats().length?autoCats().map(c=>{ const w=isWeekly(c.auto), pz=w&&autoPaused(c.auto);
-        return `<div class="set" data-code="${c.code}" style="cursor:pointer"><div class="ic" style="background:${(GROUPS[c.group]||THU).soft};width:42px;height:42px;font-size:22px">${icoOf(c)}</div>
-        <div class="t"><b>${esc(c.name)}</b><span>${w?esc(WEEKDAYS[Number(c.auto.weekday)||0])+" hằng tuần"+(pz?" · ⏸ đang tạm dừng":""):"Ngày "+autoDaysText(c.auto)+" hằng tháng"+(autoDays(c.auto).length>1?" · "+fmt(c.auto.amount)+" mỗi lần":"")+(c.auto.then?" · từ tháng "+Number(c.auto.then.from.split("-")[1])+": ngày "+c.auto.then.days.join(", ")+" ("+fmt(c.auto.then.amount)+")":"")} · ${pe(c.auto.person)} ${esc(c.auto.person||"")}</span></div>
-        ${w?`<button class="btn ${pz?"":"light"} small" data-pause="${c.code}" style="${pz?"background:var(--green);color:#fff":""}">${pz?"▶ Tiếp tục":"⏸ Tạm dừng"}</button>`:`<b>${fmt(autoMonthly(c.auto))}</b>`}</div>`; }).join("")
+      ${autoCats().length?autoCats().map(c=>({c,nx:autoNext(c.auto)})).sort((x,y)=>(x.nx||"9")<(y.nx||"9")?-1:(x.nx||"9")>(y.nx||"9")?1:0).map(({c,nx})=>{ const a=c.auto, w=isWeekly(a), pz=w&&autoPaused(a);
+        return `<div class="set auto-row" data-code="${c.code}" style="cursor:pointer"><div class="ic" style="background:${(GROUPS[c.group]||THU).soft};width:42px;height:42px;font-size:22px">${icoOf(c)}</div>
+        <div class="t"><b>${esc(c.name)}</b><span class="aw">🗓️ ${esc(autoWhen(a))}</span><span class="aw">${pe(a.person)} ${esc(a.person||"")} · ${nx?"lần tới <b class=\"anx\">"+fmtDMY(nx)+"</b>":"chưa có lần trừ tới"}</span>
+        ${w?`<button class="btn ${pz?"":"light"} small" data-pause="${c.code}" style="margin-top:6px;${pz?"background:var(--green);color:#fff":""}">${pz?"▶ Tiếp tục":"⏸ Tạm dừng"}</button>`:""}</div>
+        <div class="aamt"><b>${fmt(nx?autoAmtAt(a,nx):a.amount)}</b><small>${w?"mỗi tuần":autoDays(autoAt(a,nx?monthOf(nx):thisMonth())).length>1?"mỗi lần":"mỗi tháng"}</small></div></div>`; }).join("")
         :`<div class="empty" style="padding:10px">Chưa có khoản nào</div>`}
       <button class="btn soft" id="addAuto" style="margin-top:12px">+ Thêm khoản tự trừ</button>
     </div>
@@ -2558,7 +2594,7 @@ function editCat(code, focusAuto){
   let grp=c.group, emo=c.e, aPerson=(c.auto&&c.auto.person)||S.me||S.persons[0];
   const curFund=(fundsList().find(f=>(f.cats||[]).includes(c.code))||{}).id||""; let fundSel=curFund;
   const aOn=!!(c.auto&&c.auto.amount>0)||!!focusAuto;
-  let aFreq=isWeekly(c.auto)?"weekly":"monthly", aWd=Number(c.auto&&c.auto.weekday)||0;
+  let aFreq=isWeekly(c.auto)?"weekly":"monthly", aWd=Number(c.auto&&c.auto.weekday)||0, aOff=autoOffList(c.auto);
   const backY=window.scrollY; hist.push([view,viewArg]); stepBack=()=>{ stepBack=null; hist.pop(); vSettingsKeep(backY); };
   $("#app").innerHTML=`<div class="steps"><button class="back" id="bk" aria-label="Quay lại">‹</button><div><div class="s">${c.code}</div><div class="h">Sửa danh mục</div></div></div>
     <div class="lab">Tên</div><input id="cn" value="${esc(c.name)}">
@@ -2585,6 +2621,9 @@ function editCat(code, focusAuto){
           ${isWeekly(c.auto)?`<button class="btn ${autoPaused(c.auto)?"":"light"}" id="aPz" style="margin-top:12px;${autoPaused(c.auto)?"background:var(--green)":""}">${autoPaused(c.auto)?"▶ Tiếp tục tự trừ":"⏸ Tạm dừng (nghỉ học)"}</button>
           <p class="muted" style="margin:6px 0 0">Tạm dừng thì các tuần sau không bị trừ, các khoản đã ghi giữ nguyên. Khi tiếp tục, app không ghi bù những tuần đã nghỉ.</p>`:""}
         </div>
+        <div class="lab">Tháng nghỉ, không trừ (lặp lại mỗi năm)</div>
+        <div class="chips" id="aOff">${[1,2,3,4,5,6,7,8,9,10,11,12].map(k=>`<button class="chip ${aOff.includes(k)?"on":""}" data-m="${k}">T${k}</button>`).join("")}</div>
+        <p class="muted" style="margin:6px 0 0">Ví dụ nghỉ hè: chọn T7 và T8. Không chọn tháng nào thì tháng nào cũng trừ.</p>
         <div class="lab">Tiền của ai?</div>
         <div class="chips" id="aPer">${S.persons.map(p=>`<button class="chip ${aPerson===p?"on":""}" data-v="${esc(p)}">${pe(p)} ${esc(p)}</button>`).join("")}</div>
         <div class="err" id="eAuto"></div>
@@ -2595,6 +2634,8 @@ function editCat(code, focusAuto){
   const afq=$("#aFreq"); if(afq) afq.onclick=ev=>{ const b=ev.target.closest("button"); if(!b) return; aFreq=b.dataset.v; afq.querySelectorAll(".chip").forEach(x=>x.classList.toggle("on",x===b)); $("#aMonth").style.display=aFreq==="monthly"?"":"none"; $("#aWeek").style.display=aFreq==="weekly"?"":"none"; };
   const awd=$("#aWd"); if(awd) awd.onclick=ev=>{ const b=ev.target.closest("button"); if(!b) return; aWd=Number(b.dataset.w); awd.querySelectorAll(".chip").forEach(x=>x.classList.toggle("on",x===b)); };
   const apz=$("#aPz"); if(apz) apz.onclick=()=>{ const now=toggleAutoPause(c.code); toast(now?"⏸ Đã tạm dừng":"▶ Đã tiếp tục"); editCat(c.code,true); };
+  const aof=$("#aOff"); if(aof) aof.onclick=ev=>{ const b=ev.target.closest("button"); if(!b) return; const k=Number(b.dataset.m);
+    aOff=aOff.includes(k)?aOff.filter(x=>x!==k):aOff.concat(k).sort((x,y)=>x-y); b.classList.toggle("on",aOff.includes(k)); };
   const aOnEl=$("#aOn"); if(aOnEl) aOnEl.onchange=()=>{ $("#aFields").style.display=aOnEl.checked?"":"none"; };
   const ap=$("#aPer"); if(ap) ap.onclick=ev=>{ const b=ev.target.closest("button"); if(!b) return; aPerson=b.dataset.v; ap.querySelectorAll(".chip").forEach(x=>x.classList.toggle("on",x===b)); };
   if(focusAuto && $("#autoBox")) setTimeout(()=>$("#autoBox").scrollIntoView({block:"center"}),30);
@@ -2611,13 +2652,15 @@ function editCat(code, focusAuto){
         if(aFreq==="weekly"){
           const st=$("#aSt").value; if(!/^\d{4}-\d{2}-\d{2}$/.test(st)){ $("#eAuto").textContent="Chọn ngày bắt đầu"; return; }
           const prev=isWeekly(c.auto)?c.auto:null;
-          c.auto={amount:amt, freq:"weekly", weekday:aWd, startDate:st, person:aPerson, skip:prev?(prev.skip||[]):[], day:1, days:[1], start:"2099-12"};
+          if(aOff.length>=12){ $("#eAuto").textContent="Không thể nghỉ cả 12 tháng"; return; }
+          c.auto={amount:amt, freq:"weekly", weekday:aWd, startDate:st, person:aPerson, skip:prev?(prev.skip||[]):[], day:1, days:[1], start:"2099-12", ...(aOff.length?{off:aOff.slice()}:{})};
         } else {
           const days=parseDays($("#aDay").value);
           if(!days){ $("#eAuto").textContent="Ngày phải từ 1 đến 28, nhiều ngày thì cách nhau dấu phẩy"; return; }
           const cm=thisMonth(), hasManual=S.entries.some(e=>e.code===c.code&&!e.auto&&monthOf(e.date)===cm);
           const start = c.auto&&!isWeekly(c.auto)&&c.auto.start&&!c.auto.demo ? c.auto.start : (hasManual?shiftMonth(cm,1):cm);
-          c.auto=makeAuto(c.auto, amt, days, aPerson, start);
+          if(aOff.length>=12){ $("#eAuto").textContent="Không thể nghỉ cả 12 tháng"; return; }
+          c.auto=makeAuto(c.auto, amt, days, aPerson, start, aOff);
           if(c.fixed) S.budget.fixed[c.code]=amt*days.length;
         }
       } else if(c.auto){ delete c.auto; }
@@ -2664,6 +2707,25 @@ function migrateXang(){
   S.mig2=true; markSettings(); return true;
 }
 if(migrateXang()) saveLocal();
+// Tiền ăn Win (03/12/2026): khoản riêng C40, 900 Kč ngày 14 hằng tháng, nghỉ tháng 7 và 8.
+// Gỡ lịch tự trừ tiền ăn cũ đặt trên mục khác (Ăn uống…). Khoản đã ghi trước tháng 12/2026 giữ nguyên;
+// khoản tự ghi từ tháng 12/2026 trở đi của lịch cũ thì bỏ, vì khoản mới thay thế (tránh trừ hai lần).
+let winFoodMoved=0;
+function migrateWinFood(){
+  if(S.mig3) return false;
+  let c40=S.cats.find(x=>x.code==="C40");
+  if(!c40){ c40=JSON.parse(JSON.stringify(DEFAULT_CATS.find(x=>x.code==="C40"))); S.cats.push(c40); }
+  S.cats.forEach(c=>{
+    if(c.code==="C40" || !c.auto || c.type!=="chi") return;
+    if(!(c.code==="C04" || /(^|\s)ăn(\s|$)|ăn uống|tiền ăn/i.test(c.name||""))) return;
+    delete c.auto; if(S.budget && S.budget.fixed) delete S.budget.fixed[c.code];
+    S.entries.filter(e=>e.auto && e.code===c.code && e.date>="2026-12-01").forEach(e=>{
+      S.entries=S.entries.filter(x=>x!==e); S.deleted[e.id]=nowIso(); markDirty(e.id); winFoodMoved++; });
+  });
+  S.budget.fixed=S.budget.fixed||{}; S.budget.fixed.C40=900;
+  S.mig3=true; markSettings(); return true;
+}
+if(migrateWinFood()){ runAuto(); saveLocal(); }
 function applyFont(){ document.documentElement.dataset.fs = String([1,2,3].includes(Number(S.fontLevel))?Number(S.fontLevel):1); }
 applyFont();
 render();
