@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <script>/* tự cập nhật: nếu đã tải bản mới (lưu trong máy qua Android) thì chạy bản đó */
-window.__BV=28;
+window.__BV=29;
 (function(){if(window.__HOT||!window.Android||!Android.updGet)return;try{var u=Android.updGet();if(!u)return;
 var m=/const APP_VERSION = "[^"(]*\((\d+)\)";/.exec(u),v=m?+m[1]:0;
 if(v<=window.__BV){Android.updClear();localStorage.removeItem('upd_try');return}
@@ -429,7 +429,7 @@ html[data-fs="3"] main, html[data-fs="3"] nav.tabs, html[data-fs="3"] .topbar, h
 <input type="file" id="filepick" accept=".json,application/json" style="display:none">
 <script>
 "use strict";
-const APP_VERSION = "4.7 (28)";
+const APP_VERSION = "4.7.1 (29)";
 
 const GROUPS = {
   song:  {name:"Sống còn",      e:"🍚", color:"#3fa36b", soft:"#e4f4ea", ink:"#1f5e3c", hint:"Cố định, ăn uống, sức khoẻ, đi lại"},
@@ -510,6 +510,7 @@ function defaultState(){
 }
 let markSettingsSoon=false;
 let S = load();
+const settingsAt0 = S.settingsAt||""; // giờ cài đặt TRƯỚC khi app tự chỉnh dữ liệu cũ
 // Trước lần chạy đầu của bản mới: giữ nguyên một bản sổ cũ, tải ra được trong Cài đặt → Dữ liệu.
 const KEY_PREV = KEY+".truoc-cap-nhat";
 if(S.appVer!==APP_VERSION){
@@ -2929,10 +2930,14 @@ function applyFont(){ document.documentElement.dataset.fs = String([1,2,3].inclu
 applyFont();
 render();
 if(autoMadeAtStart) setTimeout(()=>toast("🔁 Đã tự ghi "+autoMadeAtStart+" khoản hằng tháng"),400);
-if(markSettingsSoon){ markSettings(); save(); }
+if(markSettingsSoon){ markSettings(); markSettingsSoon=false; }
+// Máy vừa lên từ bản cũ: phần app tự chỉnh lúc nâng cấp KHÔNG được tính là người dùng đổi cài đặt,
+// nếu không trang cũ sẽ ghi đè cài đặt của cả nhà. Trả lại giờ cũ để Sheet mới hơn thì theo Sheet.
+if(!S.settingsBase && S.sync.last) S.settingsAt=settingsAt0;
+save();
 if(ratesStale()) updateRates(false);
 if(S.sync.url) syncNow(false);
-document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible"){ if(S.sync.url) syncNow(false); if(markSettingsSoon){ markSettings(); save(); }
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible"){ if(S.sync.url) syncNow(false);
 if(ratesStale()) updateRates(false); } });
 setInterval(()=>{ if(S.sync.url && document.visibilityState==="visible" && view!=="add") syncNow(false); }, 120000);
 </script>
