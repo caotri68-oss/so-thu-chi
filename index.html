@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <script>/* tự cập nhật: nếu đã tải bản mới (lưu trong máy qua Android) thì chạy bản đó */
-window.__BV=26;
+window.__BV=27;
 (function(){if(window.__HOT||!window.Android||!Android.updGet)return;try{var u=Android.updGet();if(!u)return;
 var m=/const APP_VERSION = "[^"(]*\((\d+)\)";/.exec(u),v=m?+m[1]:0;
 if(v<=window.__BV){Android.updClear();localStorage.removeItem('upd_try');return}
@@ -429,7 +429,7 @@ html[data-fs="3"] main, html[data-fs="3"] nav.tabs, html[data-fs="3"] .topbar, h
 <input type="file" id="filepick" accept=".json,application/json" style="display:none">
 <script>
 "use strict";
-const APP_VERSION = "4.5 (26)";
+const APP_VERSION = "4.6 (27)";
 
 const GROUPS = {
   song:  {name:"Sống còn",      e:"🍚", color:"#3fa36b", soft:"#e4f4ea", ink:"#1f5e3c", hint:"Cố định, ăn uống, sức khoẻ, đi lại"},
@@ -776,7 +776,18 @@ function http(method,url,body){
 
 /* ---------- sổ chung qua Google Sheet ---------- */
 const SHARED=["avatars","cats","persons","places","budget","currencies","notes","debtPlan","funds","bigPlans","emergencyMonths","docs","openBal","reminders","payslips"];
-let syncT=null, syncing=false;
+let syncT=null, syncing=false, healed="";
+// Sổ chung mới lập hoặc thiếu khoản: máy đang có mà Sheet không có thì xếp vào hàng chờ gửi.
+// Mỗi địa chỉ chỉ làm 1 lần trong 1 lần mở app, để không gửi lặp mãi nếu Sheet không ghi được.
+function healMissing(data){
+  if(healed===S.sync.url || !Array.isArray(data.entries)) return false;
+  healed=S.sync.url;
+  const have=new Set(data.entries.map(e=>String(e.id))), n0=S.dirty.length; let more=false;
+  S.entries.forEach(e=>{ if(!e.demo && !have.has(String(e.id))) markDirty(e.id); });
+  Object.keys(S.deleted).forEach(id=>{ if(!have.has(id)) markDirty(id); });
+  if(!data.settings && S.settingsSent){ S.settingsSent=""; if(!S.settingsAt) markSettings(); more=true; }
+  return more || S.dirty.length>n0;
+}
 function scheduleSync(){ clearTimeout(syncT); syncT=setTimeout(()=>syncNow(false),1500); }
 function cleanEntry(o){
   return {id:String(o.id), date:String(o.date||"").slice(0,10), person:o.person||"", type:o.type, code:o.code||"", amount:Number(o.amount)||0,
@@ -820,10 +831,11 @@ async function syncNow(manual){
     }
     (data.entries||[]).forEach(se=>{ if(se.person && !S.persons.includes(se.person)) S.persons.push(se.person); });
     if(Array.isArray(S.docs) && st && st.data && !Array.isArray(st.data.docs) && !body.settings) markSettings();
+    const missing=healMissing(data);
     S.sync.last=nowIso(); S.sync.lastError="";
     const migX=migrateXang();
     runAuto(); saveLocal();
-    if(S.dirty.length||migX) scheduleSync();
+    if(S.dirty.length||migX||missing) scheduleSync();
     if(["home","list","chart"].includes(view)) render();
     if(manual) toast("Đã đồng bộ ✓");
   }catch(err){
