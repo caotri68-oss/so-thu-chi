@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <script>/* tự cập nhật: nếu đã tải bản mới (lưu trong máy qua Android) thì chạy bản đó */
-window.__BV=27;
+window.__BV=28;
 (function(){if(window.__HOT||!window.Android||!Android.updGet)return;try{var u=Android.updGet();if(!u)return;
 var m=/const APP_VERSION = "[^"(]*\((\d+)\)";/.exec(u),v=m?+m[1]:0;
 if(v<=window.__BV){Android.updClear();localStorage.removeItem('upd_try');return}
@@ -429,7 +429,7 @@ html[data-fs="3"] main, html[data-fs="3"] nav.tabs, html[data-fs="3"] .topbar, h
 <input type="file" id="filepick" accept=".json,application/json" style="display:none">
 <script>
 "use strict";
-const APP_VERSION = "4.6 (27)";
+const APP_VERSION = "4.7 (28)";
 
 const GROUPS = {
   song:  {name:"Sống còn",      e:"🍚", color:"#3fa36b", soft:"#e4f4ea", ink:"#1f5e3c", hint:"Cố định, ăn uống, sức khoẻ, đi lại"},
@@ -510,6 +510,12 @@ function defaultState(){
 }
 let markSettingsSoon=false;
 let S = load();
+// Trước lần chạy đầu của bản mới: giữ nguyên một bản sổ cũ, tải ra được trong Cài đặt → Dữ liệu.
+const KEY_PREV = KEY+".truoc-cap-nhat";
+if(S.appVer!==APP_VERSION){
+  try{ const raw=localStorage.getItem(KEY); if(raw) localStorage.setItem(KEY_PREV, JSON.stringify({ver:S.appVer||"cũ", at:new Date().toISOString(), raw})); }catch(e){}
+  S.appVer=APP_VERSION;
+}
 if(!S.mig1){ const c10=S.cats.find(c=>c.code==="C10"); if(c10 && !c10.fixed){ c10.fixed=true; if(c10.name==="Xăng xe") c10.name="Tiền xăng"; markSettingsSoon=true; } S.mig1=true; }
 if(window.SO_SYNC){ if(!S.sync.url && window.SO_SYNC.url) S.sync.url=window.SO_SYNC.url; if(!S.sync.key && window.SO_SYNC.key) S.sync.key=window.SO_SYNC.key; }
 function load(){
@@ -529,6 +535,9 @@ function load(){
 function saveLocal(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ toast("Không lưu được trên máy"); } }
 function save(){ saveLocal(); if(S.sync && S.sync.url && (S.dirty.length || (S.settingsAt||"")>(S.settingsSent||""))) scheduleSync(); }
 const nowIso = () => new Date().toISOString();
+// Giờ sửa luôn phải SAU giờ của bản đang có. Khoản tự trừ mang giờ 06:00, nên sửa hay xoá lúc sáng sớm
+// (hoặc máy chạy chậm giờ) mà dùng giờ thật thì bị coi là bản cũ và mất.
+function stampAfter(prev){ const t=nowIso(); if(!prev || t>prev) return t; return new Date(Date.parse(String(prev).slice(0,19)+"Z")+1000).toISOString(); }
 function markDirty(id){ if(!S.dirty.includes(id)) S.dirty.push(id); }
 function markSettings(){ S.settingsAt = nowIso(); }
 
@@ -776,66 +785,125 @@ function http(method,url,body){
 
 /* ---------- sổ chung qua Google Sheet ---------- */
 const SHARED=["avatars","cats","persons","places","budget","currencies","notes","debtPlan","funds","bigPlans","emergencyMonths","docs","openBal","reminders","payslips"];
-let syncT=null, syncing=false, healed="";
-// Sổ chung mới lập hoặc thiếu khoản: máy đang có mà Sheet không có thì xếp vào hàng chờ gửi.
-// Mỗi địa chỉ chỉ làm 1 lần trong 1 lần mở app, để không gửi lặp mãi nếu Sheet không ghi được.
-function healMissing(data){
-  if(healed===S.sync.url || !Array.isArray(data.entries)) return false;
-  healed=S.sync.url;
-  const have=new Set(data.entries.map(e=>String(e.id))), n0=S.dirty.length; let more=false;
-  S.entries.forEach(e=>{ if(!e.demo && !have.has(String(e.id))) markDirty(e.id); });
-  Object.keys(S.deleted).forEach(id=>{ if(!have.has(id)) markDirty(id); });
-  if(!data.settings && S.settingsSent){ S.settingsSent=""; if(!S.settingsAt) markSettings(); more=true; }
-  return more || S.dirty.length>n0;
-}
+let syncT=null, syncing=false;
 function scheduleSync(){ clearTimeout(syncT); syncT=setTimeout(()=>syncNow(false),1500); }
 function cleanEntry(o){
   return {id:String(o.id), date:String(o.date||"").slice(0,10), person:o.person||"", type:o.type, code:o.code||"", amount:Number(o.amount)||0,
     currency:o.currency||"Kč", place:o.place||"", debtDir:o.debtDir||"", debtWith:o.debtWith||"", note:o.note||"", auto:!!o.auto,
     createdAt:o.createdAt||o.updatedAt||"", updatedAt:o.updatedAt||o.createdAt||""};
 }
+/* Đồng bộ làm 2 lượt: (1) TẢI sổ chung về và gộp, (2) mới gửi phần máy này có thêm.
+   Không được đổi thứ tự: gửi trước khi tải sẽ để máy mới, máy lâu không mở ghi đè cài đặt và khoản tự trừ của cả nhà.
+   Có bài kiểm tra trong kiem-tra/. */
+const MIGS=["mig1","mig2","mig3","mig4"];
+const jclone = v => v===undefined ? undefined : JSON.parse(JSON.stringify(v));
+const jeq = (a,b) => JSON.stringify(a??null)===JSON.stringify(b??null);
+const settingsPending = () => (S.settingsAt||"")>(S.settingsSent||"");
+function sharedData(){
+  const d=Object.fromEntries(SHARED.filter(k=>S[k]!==null&&S[k]!==undefined).map(k=>[k,jclone(S[k])]));
+  d._mig=Object.fromEntries(MIGS.map(k=>[k,!!S[k]])); return d;
+}
+async function syncPost(extra){
+  const r=await http("POST",S.sync.url,JSON.stringify({key:S.sync.key, action:"sync", v:2, changes:[], ...extra}));
+  let data; try{ data=JSON.parse(r.body); }catch(e){ if(/accounts\.google\.com|ServiceLogin|signin/i.test(r.body||"")) throw new Error("Google đòi đăng nhập: Apps Script chưa đặt quyền \"Bất kỳ ai\"."); throw new Error(r.status===200?"Sheet trả lời lạ. Kiểm tra lại địa chỉ Apps Script.":"Không vào được Apps Script (mã "+r.status+")"); }
+  if(!data.ok) throw new Error(data.error||"Lỗi không rõ");
+  if(!Array.isArray(data.entries)) throw new Error("Sheet trả lời thiếu danh sách khoản");
+  return data;
+}
+// Gộp danh sách khoản từ Sheet: bản nào sửa sau thì giữ. Cùng giờ thì theo Sheet.
+function mergeEntries(list){
+  const byId=new Map(S.entries.map(e=>[e.id,e])), dirty=new Set(S.dirty);
+  list.forEach(se=>{
+    if(!se.id) return;
+    const le=byId.get(se.id), mine=le ? (le.updatedAt||"") : (S.deleted[se.id]||""), theirs=se.updatedAt||"";
+    if(mine>theirs){ dirty.add(se.id); return; }
+    dirty.delete(se.id);
+    if(se.deleted){ byId.delete(se.id); S.deleted[se.id]=theirs||nowIso(); }
+    else { byId.set(se.id, cleanEntry(se)); delete S.deleted[se.id]; }
+  });
+  S.entries=[...byId.values()]; S.dirty=[...dirty];
+  list.forEach(se=>{ if(!se.deleted && se.person && !S.persons.includes(se.person)) S.persons.push(se.person); });
+}
+// Máy có mà Sheet không có thì xếp vào hàng chờ gửi.
+function healMissing(list){
+  const have=new Set(list.map(e=>String(e.id)));
+  S.entries.forEach(e=>{ if(!e.demo && !have.has(String(e.id))) markDirty(e.id); });
+  Object.keys(S.deleted).forEach(id=>{ if(!have.has(id)) markDirty(id); });
+}
+// Bỏ các khoản tự trừ máy này vừa tự sinh theo lịch cũ hoặc lịch mặc định (chưa ai sửa, Sheet chưa có).
+// Sau đó runAuto() ghi lại theo lịch đúng của cả nhà. after: chỉ bỏ khoản có ngày từ đó trở đi.
+function dropLocalAutos(list, after){
+  const have=new Set(list.map(e=>String(e.id))), gone=new Set();
+  S.entries.forEach(e=>{ if(e.auto && !have.has(e.id) && /^auto-/.test(e.id) && e.updatedAt===e.date+"T06:00:00" && e.date>=after) gone.add(e.id); });
+  if(!gone.size) return;
+  S.entries=S.entries.filter(e=>!gone.has(e.id)); S.dirty=S.dirty.filter(id=>!gone.has(id));
+  const keys=new Set([...gone].map(id=>id.slice(5).replace("-","|"))); S.autoDone=S.autoDone.filter(k=>!keys.has(k));
+}
+// Gộp 3 chiều: gốc (lần đồng bộ trước), máy này, Sheet. Bên nào đổi thì lấy bên đó; cả hai cùng đổi 1 chỗ thì lấy bên sửa sau.
+function merge3(b,l,r,mineNewer){
+  if(jeq(l,b)) return r; if(jeq(r,b)||jeq(l,r)) return l;
+  const obj=x=>x&&typeof x==="object"&&!Array.isArray(x);
+  if(obj(l)&&obj(r)){ const B=obj(b)?b:{}, out={};
+    [...new Set([...Object.keys(r),...Object.keys(l)])].forEach(k=>{ const v=merge3(B[k],l[k],r[k],mineNewer); if(v!==undefined) out[k]=v; }); return out; }
+  const kf=x=>Array.isArray(x)&&x.length&&x.every(i=>obj(i)&&(i.code||i.id)) ? (x[0].code?"code":"id") : "";
+  if(kf(l)&&kf(l)===kf(r)){ const f=kf(l), M=x=>new Map((Array.isArray(x)?x:[]).map(i=>[i[f],i])), B=M(b), L=M(l), R=M(r);
+    return [...new Set([...R.keys(),...L.keys()])].map(k=>merge3(B.get(k),L.get(k),R.get(k),mineNewer)).filter(v=>v!==undefined&&v!==null); }
+  return mineNewer?l:r;
+}
+function takeSettings(data){
+  SHARED.forEach(k=>{ if(data[k]!==undefined&&data[k]!==null) S[k]=jclone(data[k]); });
+  MIGS.forEach(k=>{ if(!data._mig || data._mig[k]) S[k]=true; });
+  if(!S.persons.includes(S.me)) S.me="";
+}
+// Trả về true nếu cài đặt trong máy vừa đổi theo Sheet.
+function mergeSettings(st, first){
+  if(!st || !st.data || !st.updatedAt){ S.settingsSent=""; S.settingsBase=""; if(!S.settingsAt) markSettings(); return false; }
+  const srv=JSON.stringify(st.data);
+  if(!first && st.updatedAt===S.settingsSent){ S.settingsBase=srv; return false; }
+  // Vừa lên 4.7, chưa có bản gốc để so: máy có cài đặt mới hơn chưa gửi thì giữ của máy.
+  if(!first && !S.settingsBase && settingsPending() && S.settingsAt>st.updatedAt){ S.settingsBase=srv; return false; }
+  if(first || !S.settingsBase || !settingsPending()){ takeSettings(st.data); S.settingsAt=S.settingsSent=st.updatedAt; }
+  else {
+    const base=JSON.parse(S.settingsBase), mineNewer=S.settingsAt>st.updatedAt, out={_mig:st.data._mig};
+    SHARED.forEach(k=>{ out[k]=merge3(base[k]??null, S[k]??null, st.data[k]??null, mineNewer); });
+    takeSettings(out); S.settingsSent=st.updatedAt; S.settingsAt=stampAfter(st.updatedAt);
+  }
+  S.settingsBase=srv;
+  const have=new Set(S.cats.map(c=>c.code)), add=DEFAULT_CATS.filter(c=>!have.has(c.code));
+  if(add.length){ add.forEach(c=>S.cats.push(jclone(c))); S.settingsAt=stampAfter(S.settingsAt); }
+  return true;
+}
 async function syncNow(manual){
   if(!S.sync.url || !S.sync.key){ if(manual) toast("Chưa nối sổ chung. Mở Cài đặt kết nối."); updateSyncUI(); return; }
   if(syncing){ scheduleSync(); return; }
   syncing=true; updateSyncUI("Đang đồng bộ...");
   try{
-    const sent=S.dirty.slice();
-    const changes=sent.map(id=>{
+    // Lượt 1: tải về, gộp
+    const first=!S.sync.last, lastDay=first?"":ds(new Date(S.sync.last));
+    const got=await syncPost({});
+    mergeEntries(got.entries);
+    const changed=mergeSettings(got.settings, first);
+    if(got.settings && changed) dropLocalAutos(got.entries, lastDay);
+    healMissing(got.entries);
+    if(Array.isArray(S.docs) && got.settings && got.settings.data && !Array.isArray(got.settings.data.docs)) S.settingsAt=stampAfter(S.settingsAt);
+    S.sync.last=nowIso(); runAuto(); saveLocal();
+    // Lượt 2: gửi phần máy này có thêm
+    const sent=new Map(), changes=[];
+    S.dirty.forEach(id=>{
       const e=S.entries.find(x=>x.id===id);
-      if(e) return e.demo?null:{...cleanEntry(e), catName:e.type==="no"?"":catName(e.code)};
-      if(S.deleted[id]) return {id, deleted:true, updatedAt:S.deleted[id]};
-      return null; }).filter(Boolean);
-    const body={key:S.sync.key, action:"sync", changes};
-    if(S.settingsAt && S.settingsAt>(S.settingsSent||"")) body.settings={updatedAt:S.settingsAt, data:Object.fromEntries(SHARED.filter(k=>S[k]!==null&&S[k]!==undefined).map(k=>[k,S[k]]))};
-    const r=await http("POST",S.sync.url,JSON.stringify(body));
-    let data; try{ data=JSON.parse(r.body); }catch(e){ if(/accounts\.google\.com|ServiceLogin|signin/i.test(r.body||"")) throw new Error("Google đòi đăng nhập: Apps Script chưa đặt quyền \"Bất kỳ ai\"."); throw new Error(r.status===200?"Sheet trả lời lạ. Kiểm tra lại địa chỉ Apps Script.":"Không vào được Apps Script (mã "+r.status+")"); }
-    if(!data.ok) throw new Error(data.error||"Lỗi không rõ");
-    const pending=new Set(S.dirty.filter(id=>!sent.includes(id)));
-    const byId=new Map(S.entries.map(e=>[e.id,e]));
-    (data.entries||[]).forEach(se=>{
-      if(!se.id || pending.has(se.id)) return;
-      const le=byId.get(se.id);
-      if(se.deleted){ if(!le || (se.updatedAt||"")>=(le.updatedAt||"")){ byId.delete(se.id); S.deleted[se.id]=se.updatedAt||nowIso(); } return; }
-      if(S.deleted[se.id] && S.deleted[se.id]>(se.updatedAt||"")) return;
-      if(!le || (se.updatedAt||"")>=(le.updatedAt||"")) byId.set(se.id, cleanEntry(se));
+      if(e){ sent.set(id,e.updatedAt||""); if(!e.demo) changes.push({...cleanEntry(e), catName:e.type==="no"?"":catName(e.code)}); }
+      else { sent.set(id,S.deleted[id]||""); if(S.deleted[id]) changes.push({id, deleted:true, updatedAt:S.deleted[id]}); }
     });
-    S.entries=[...byId.values()];
-    S.dirty=S.dirty.filter(id=>!sent.includes(id));
-    const st=data.settings;
-    if(body.settings && st && st.updatedAt===body.settings.updatedAt) S.settingsSent=body.settings.updatedAt;
-    else if(st && st.updatedAt && st.updatedAt>(S.settingsAt||"")){
-      SHARED.forEach(k=>{ if(st.data && st.data[k]!==undefined) S[k]=st.data[k]; });
-      const have=new Set(S.cats.map(c=>c.code)); DEFAULT_CATS.forEach(c=>{ if(!have.has(c.code)){ S.cats.push(JSON.parse(JSON.stringify(c))); markSettings(); } });
-      if(!S.persons.includes(S.me)) S.me="";
-      S.settingsAt=S.settingsSent=st.updatedAt;
-    }
-    (data.entries||[]).forEach(se=>{ if(se.person && !S.persons.includes(se.person)) S.persons.push(se.person); });
-    if(Array.isArray(S.docs) && st && st.data && !Array.isArray(st.data.docs) && !body.settings) markSettings();
-    const missing=healMissing(data);
-    S.sync.last=nowIso(); S.sync.lastError="";
-    const migX=migrateXang();
-    runAuto(); saveLocal();
-    if(S.dirty.length||migX||missing) scheduleSync();
+    const settings=settingsPending() ? {updatedAt:S.settingsAt, data:sharedData()} : null;
+    if(changes.length || settings){
+      const res=await syncPost(settings?{changes,settings}:{changes});
+      // Chỉ gạch khỏi hàng chờ khi khoản KHÔNG bị sửa thêm trong lúc đang gửi.
+      S.dirty=S.dirty.filter(id=>{ if(!sent.has(id)) return true; const e=S.entries.find(x=>x.id===id); return (e?(e.updatedAt||""):(S.deleted[id]||""))!==sent.get(id); });
+      mergeEntries(res.entries);
+      if(settings && res.settings && res.settings.updatedAt===settings.updatedAt){ S.settingsSent=settings.updatedAt; S.settingsBase=JSON.stringify(settings.data); }
+    } else S.dirty=S.dirty.filter(id=>!sent.has(id));
+    S.sync.last=nowIso(); S.sync.lastError=""; saveLocal();
+    if(S.dirty.length || settingsPending()) scheduleSync();
     if(["home","list","chart"].includes(view)) render();
     if(manual) toast("Đã đồng bộ ✓");
   }catch(err){
@@ -1096,12 +1164,12 @@ function vXuItem(){
     if(!(amt>0)){ $("#xe").textContent="Nhập số tiền"; return; }
     if(!/^\d{4}-\d{2}-\d{2}$/.test(d)){ $("#xe").textContent="Chọn ngày"; return; }
     const now=nowIso(), c=XU_CAT[code];
-    const rec={id:ed?ed.id:"xu-"+uid(), createdAt:ed?ed.createdAt:now, updatedAt:now, type:c.type, code, amount:amt, date:d, note:$("#xn").value.trim(),
+    const rec={id:ed?ed.id:"xu-"+uid(), createdAt:ed?ed.createdAt:now, updatedAt:ed?stampAfter(ed.updatedAt):now, type:c.type, code, amount:amt, date:d, note:$("#xn").value.trim(),
       person:who||"", place:"", debtDir:"", debtWith:"", currency:"Kč"};
     if(ed) S.entries=S.entries.map(e=>e.id===rec.id?rec:e); else S.entries.push(rec);
     markDirty(rec.id); save(); toast(ed?"Đã sửa":"Đã ghi vào sổ của Xu"); window.appBack();
   };
-  const del=$("#xdel"); if(del) del.onclick=async()=>{ if(await ask("Xoá khoản này khỏi sổ của Xu?","Xoá")){ S.entries=S.entries.filter(e=>e.id!==ed.id); S.deleted[ed.id]=nowIso(); markDirty(ed.id); save(); toast("Đã xoá"); window.appBack(); } };
+  const del=$("#xdel"); if(del) del.onclick=async()=>{ if(await ask("Xoá khoản này khỏi sổ của Xu?","Xoá")){ S.entries=S.entries.filter(e=>e.id!==ed.id); S.deleted[ed.id]=stampAfter(ed.updatedAt); markDirty(ed.id); save(); toast("Đã xoá"); window.appBack(); } };
 }
 /* ---------- tự cập nhật 1 chạm (bản 24) ---------- */
 const UPD_URL="https://caotri68-oss.github.io/so-thu-chi/index.html";
@@ -1188,7 +1256,7 @@ function vHome(){
 function vAdd(){
   const preset = viewArg && typeof viewArg==="object" ? viewArg : null;
   const editing = viewArg && !preset ? S.entries.find(e=>e.id===viewArg) : null;
-  const f = editing ? {...editing, amount:String(editing.amount)}
+  const f = editing ? {...editing, amount:String(editing.amount).replace(".",",")}
     : {type:"", code:"", amount:"", date:todayStr(), note:"", person:S.me||"", place:"", debtDir:"", debtWith:"", currency:"Kč", ...(preset||{})};
   let step = editing ? 3 : preset ? 2 : 1, dateMode = f.date===todayStr()?"today":f.date===yesterdayStr()?"yest":"other";
 
@@ -1300,7 +1368,7 @@ function vAdd(){
       if(dateMode==="today") f.date=todayStr(); if(dateMode==="yest") f.date=yesterdayStr(); s3(); };
     $("#note").oninput=()=>$("#eNote").textContent="";
     $("#sv").onclick=submit;
-    const del=$("#del"); if(del) del.onclick=async()=>{ if(await ask("Xoá khoản này? Xoá rồi không lấy lại được.","Xoá")){ S.entries=S.entries.filter(e=>e.id!==editing.id); S.deleted[editing.id]=nowIso(); markDirty(editing.id); save(); toast("Đã xoá"); stepBack=null; window.appBack(); } };
+    const del=$("#del"); if(del) del.onclick=async()=>{ if(await ask("Xoá khoản này? Xoá rồi không lấy lại được.","Xoá")){ S.entries=S.entries.filter(e=>e.id!==editing.id); S.deleted[editing.id]=stampAfter(editing.updatedAt); markDirty(editing.id); save(); toast("Đã xoá"); stepBack=null; window.appBack(); } };
   }
   function prettyAmt(a){ const [i,d]=a.split(","); return Number(i||0).toLocaleString("cs-CZ").replace(/ /g," ")+(d!==undefined?","+d:""); }
   function keep(){ const n=$("#note"); if(n) f.note=n.value; const d=$("#date"); if(d) f.date=d.value; }
@@ -1321,7 +1389,7 @@ function vAdd(){
       if(fu && fu.kind==="spend"){ const st=fundStats(monthOf(f.date)).by[fu.id];
         if(st && st.limit>0 && st.spent<=st.limit && st.spent+amount>st.limit && !(await ask(`Lưu khoản này thì quỹ ${fu.e} ${fu.name} sẽ vượt hạn mức ${fmt(st.spent+amount-st.limit)}. Vẫn lưu?`,"Vẫn lưu",false))) return; }
     }
-    const rec={ id:editing?editing.id:uid(), createdAt:editing?editing.createdAt:new Date().toISOString(), updatedAt:new Date().toISOString(),
+    const rec={ id:editing?editing.id:uid(), createdAt:editing?editing.createdAt:nowIso(), updatedAt:editing?stampAfter(editing.updatedAt):nowIso(),
       type:f.type, amount, date:f.date, note:f.note.trim(), person:f.person,
       code:f.type==="no"?"":f.code, place:f.type==="chi"&&c&&c.place?f.place:f.type==="no"?String(f.place||"").trim():"",
       debtDir:f.type==="no"?f.debtDir:"", debtWith:f.type==="no"?f.debtWith.trim():"", currency:f.type==="no"?f.currency:"Kč", auto:!!(editing&&editing.auto) };
@@ -1374,9 +1442,15 @@ function vList(){
 }
 
 /* ---------- Chi tiết các con số ở thẻ trang chủ ---------- */
+const fixedDue = (c,m) => c.auto&&c.auto.amount>0 ? autoMonthly(c.auto,m) : (Number(S.budget.fixed[c.code])||0);
+function fixedLeft(m){
+  const paid={}; S.entries.forEach(e=>{ if(e.type==="chi" && monthOf(e.date)===m) paid[e.code]=(paid[e.code]||0)+e.amount; });
+  return S.cats.filter(c=>c.type==="chi"&&c.fixed&&!c.hidden).reduce((a,c)=>a+Math.max(0,fixedDue(c,m)-(paid[c.code]||0)),0);
+}
 function pendingParts(m){
   const fs=fundStats(m);
-  const rows=fs.rows.filter(r=>r.kind==="fixed"||r.kind==="save").map(r=>({...r, rem:Math.max(0,r.limit-r.spent)}));
+  // Khoản cố định tính riêng từng mục: tiền mạng trả thêm không làm bớt tiền nhà còn phải trả.
+  const rows=fs.rows.filter(r=>r.kind==="fixed"||r.kind==="save").map(r=>({...r, rem:r.kind==="fixed"?fixedLeft(m):Math.max(0,r.limit-r.spent)}));
   return {fs, rows, total:rows.reduce((a,r)=>a+r.rem,0)};
 }
 function vBreak(){
@@ -1414,7 +1488,7 @@ function vBreak(){
       <div class="card"><div class="bkrow bktot" style="border:0;margin:0;padding:0"><span>= Tổng đã tiêu (${L.length} khoản)</span><b>${fmt(sum)}</b></div></div>`;
   } else if(kind==="pend"){
     const P=pendingParts(m), fixedRow=P.rows.find(r=>r.kind==="fixed"), saves=P.rows.filter(r=>r.kind==="save"&&r.limit>0);
-    const exp=c=>c.auto&&c.auto.amount>0?autoMonthly(c.auto,m):(Number(S.budget.fixed[c.code])||0);
+    const exp=c=>fixedDue(c,m);
     const paid=c=>S.entries.filter(e=>e.type==="chi"&&e.code===c.code&&monthOf(e.date)===m).reduce((a,e)=>a+e.amount,0);
     const fx=S.cats.filter(c=>c.type==="chi"&&c.fixed&&!c.hidden).map(c=>({c,x:exp(c),p:paid(c)})).filter(o=>o.x>0||o.p>0);
     const when=c=>{ if(!(c.auto&&c.auto.amount>0)) return "chưa đặt lịch tự trừ"; return autoWhen(c.auto,m).toLowerCase(); };
@@ -1423,7 +1497,6 @@ function vBreak(){
       <div class="card"><h2 style="margin:0 0 6px">🏠 Khoản cố định</h2>
         ${fx.length?fx.map(o=>{ const rem=o.x-o.p; return `<div class="bkrow"><span>${icoOf(o.c)} ${esc(o.c.name)}<small>dự kiến ${fmt(o.x)} (${when(o.c)}) · đã trừ ${fmt(o.p)}</small></span><b style="color:${rem>0?"#9a6208":"var(--green)"}">${rem>0?fmt(rem):rem<0?"dư "+fmt(-rem):"✓ đủ"}</b></div>`; }).join(""):`<div class="muted">Chưa có khoản cố định nào.</div>`}
         <div class="bkrow bktot"><span>Cố định còn phải trừ</span><b>${fmt(fixedRow?fixedRow.rem:0)}</b></div>
-        ${fx.some(o=>o.x-o.p<0)?`<div class="muted">Khoản nào đã trừ dư thì được bù vào khoản còn thiếu, nên tổng có thể nhỏ hơn cộng từng dòng.</div>`:""}
       </div>
       <div class="card"><h2 style="margin:0 0 6px">🌱 Quỹ để dành</h2>
         ${saves.length?saves.map(r=>`<div class="bkrow"><span>${r.e} ${esc(r.name)}<small>mục tiêu ${fmt(r.limit)} · đã chuyển ${fmt(r.spent)}</small></span><b style="color:${r.rem>0?"#9a6208":"var(--green)"}">${r.rem>0?fmt(r.rem):"✓ đủ"}</b></div>`).join(""):`<div class="muted">Chưa đặt hạn mức quỹ để dành nào (Cài đặt → Ngân sách).</div>`}
@@ -2572,7 +2645,8 @@ function vSettings(){
       <p class="muted" style="margin-top:0">Dữ liệu được giữ trong máy và trên Google Sheet (nếu đã nối sổ chung).</p>
       ${hasDemo()?`<button class="btn danger" id="clrDemo2" style="margin-bottom:10px">Xoá số liệu mẫu</button>`:""}
       <button class="btn light" id="exCsv">Xuất ra bảng tính (CSV)</button><div style="height:10px"></div>
-      <button class="btn light" id="exJson">Sao lưu</button><div style="height:10px"></div>
+      <button class="btn light" id="exJson">Sao lưu</button>
+      ${localStorage.getItem(KEY_PREV)?`<button class="btn light" id="exPrev" style="margin-top:10px">🕘 Lưu bản sổ trước lần cập nhật gần nhất</button>`:""}<div style="height:10px"></div>
       <button class="btn light" id="imJson">Khôi phục từ bản sao lưu</button><div style="height:10px"></div>
       <button class="btn danger" id="wipe">Xoá dữ liệu trong máy này</button>
       <p class="muted" style="margin-bottom:0">${S.entries.length} khoản đã ghi.</p>
@@ -2641,6 +2715,7 @@ function vSettings(){
   $("#syncBtn").onclick=()=>syncNow(true);
   $("#sySave").onclick=()=>{ const u=$("#syUrl").value.trim(), k=$("#syKey").value.trim();
     if(u && !/^https:\/\/script\.google(usercontent)?\.com\//.test(u)){ toast("Địa chỉ phải bắt đầu bằng https://script.google.com/"); return; }
+    if(u!==S.sync.url){ S.settingsSent=""; S.settingsBase=""; S.sync.last=""; }
     S.sync.url=u; S.sync.key=k; S.sync.lastError=""; saveLocal(); syncNow(true); };
   $("#cvAmt").oninput=ev=>{ S.conv.amt=ev.target.value; save(); convert(); };
   $("#cvFrom").onclick=keepScroll(()=>{ curPick=curPick==="from"?null:"from"; });
@@ -2673,6 +2748,7 @@ function vSettings(){
   const ad=$("#addDemo"); if(ad) ad.onclick=()=>{ seedDemo(); vSettings(); toast("Đã thêm số liệu mẫu"); };
   $("#exCsv").onclick=exportCsv;
   $("#exJson").onclick=()=>saveFile("so-thu-chi-sao-luu-"+todayStr()+".json", JSON.stringify(S,null,1), "application/json");
+  const ep=$("#exPrev"); if(ep) ep.onclick=()=>{ try{ const p=JSON.parse(localStorage.getItem(KEY_PREV)); saveFile("so-thu-chi-truoc-cap-nhat-"+p.at.slice(0,10)+".json", p.raw, "application/json"); }catch(e){ toast("Không đọc được bản cũ"); } };
   $("#imJson").onclick=()=>$("#filepick").click();
   $("#wipe").onclick=async()=>{ if(await ask("Xoá dữ liệu trong máy này? Nếu đã nối sổ chung, app sẽ tải lại từ Google Sheet.","Xoá hết") && await ask("Chắc chắn xoá hết chưa?","Chắc chắn, xoá hết")){ const keep=S.sync; S=defaultState(); S.sync={...keep,last:""}; saveLocal(); vSettings(); toast("Đã xoá trong máy"); if(S.sync.url) syncNow(false); } };
 }
