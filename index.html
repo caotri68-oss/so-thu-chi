@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <script>/* tự cập nhật: nếu đã tải bản mới (lưu trong máy qua Android) thì chạy bản đó */
-window.__BV=36;
+window.__BV=37;
 (function(){if(window.__HOT||!window.Android||!Android.updGet)return;try{var u=Android.updGet();if(!u)return;
 var m=/const APP_VERSION = "[^"(]*\((\d+)\)";/.exec(u),v=m?+m[1]:0;
 if(v<=window.__BV){Android.updClear();localStorage.removeItem('upd_try');return}
@@ -50,6 +50,8 @@ button:active{transform:scale(.98)}
 input,textarea{font:inherit;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:13px 14px;width:100%;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 4px rgba(27,138,92,.12)}
 .err{color:var(--red);font-size:16px;font-weight:600;margin-top:8px}
+.keyrow{display:flex;gap:8px;align-items:stretch}.keyrow input{flex:1;min-width:0}.keyrow .btn{flex:none;white-space:nowrap}.keyok{color:var(--green2);font-size:16px;font-weight:600;margin-top:8px}.keyok:empty{margin:0}
+#syFull{font:600 18px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.5px;overflow-wrap:anywhere;background:var(--bg2);border-radius:12px;padding:10px 14px;margin-top:8px}#syFull:empty{display:none}
 .err:empty{display:none}
 
 /* trang chủ */
@@ -449,7 +451,7 @@ html[data-fs="3"] main, html[data-fs="3"] nav.tabs, html[data-fs="3"] .toast, ht
 <input type="file" id="filepick" accept=".json,application/json" style="display:none">
 <script>
 "use strict";
-const APP_VERSION = "5.5 (36)";
+const APP_VERSION = "5.6 (37)";
 
 const GROUPS = {
   song:  {name:"Sống còn",      e:"🍚", color:"#3fa36b", soft:"#e4f4ea", ink:"#1f5e3c", hint:"Cố định, ăn uống, sức khoẻ, đi lại"},
@@ -2836,7 +2838,9 @@ function vSettings(){
           <div class="lab" style="margin-top:4px">Địa chỉ Apps Script</div>
           <input id="syUrl" value="${esc(S.sync.url)}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
           <div class="lab">Mã kết nối</div>
-          <input id="syKey" value="${esc(S.sync.key)}" type="password" autocomplete="off">
+          <div class="keyrow"><input id="syKey" value="${esc(S.sync.key)}" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <button class="btn light small" id="syShow">👁 Hiện mã</button></div>
+          <div id="syFull"></div><div id="syHint" aria-live="polite"></div>
           <button class="btn soft" id="sySave" style="margin-top:12px">Lưu và thử kết nối</button>
         </div></details>
     </div>
@@ -3007,6 +3011,9 @@ function vSettings(){
   $("#cnbBtn").onclick=()=>updateRates(true);
   updateSyncUI();
   $("#syncBtn").onclick=()=>syncNow(true);
+  const hint=()=>{ const h=keyHint($("#syKey").value), el=$("#syHint"); el.textContent=h.text; el.className=h.bad?"err":"keyok"; $("#syFull").textContent=$("#syKey").type==="text"?$("#syKey").value.trim():""; };
+  $("#syKey").oninput=hint; hint();
+  $("#syShow").onclick=()=>{ const i=$("#syKey"), an=i.type==="text"; i.type=an?"password":"text"; $("#syShow").textContent=an?"👁 Hiện mã":"🙈 Ẩn mã"; hint(); };
   $("#sySave").onclick=()=>{ const u=$("#syUrl").value.trim(), k=$("#syKey").value.trim();
     if(u && !/^https:\/\/script\.google(usercontent)?\.com\//.test(u)){ toast("Địa chỉ phải bắt đầu bằng https://script.google.com/"); return; }
     if(u!==S.sync.url){ S.settingsSent=""; S.settingsBase=""; S.sync.last=""; }
@@ -3046,6 +3053,16 @@ function vSettings(){
   const ep=$("#exPrev"); if(ep) ep.onclick=()=>{ try{ const p=JSON.parse(localStorage.getItem(KEY_PREV)); saveFile("so-thu-chi-truoc-cap-nhat-"+p.at.slice(0,10)+".json", backupText(JSON.parse(p.raw)), "application/json"); }catch(e){ toast("Không đọc được bản cũ"); } };
   $("#imJson").onclick=()=>$("#filepick").click();
   $("#wipe").onclick=async()=>{ if(await ask("Xoá dữ liệu trong máy này? Nếu đã nối sổ chung, app sẽ tải lại từ Google Sheet.","Xoá hết") && await ask("Chắc chắn xoá hết chưa?","Chắc chắn, xoá hết")){ const keep=S.sync; S=defaultState(); S.sync={...keep,last:""}; saveLocal(); vSettings(); toast("Đã xoá trong máy"); if(S.sync.url) syncNow(false); } };
+}
+// Xem mã kết nối có đúng dạng không (stc- và 32 số hoặc chữ a-f). Chỉ báo, không chặn: đúng hay sai do Sheet trả lời.
+function keyHint(raw){
+  const k=raw.trim(), bad=text=>({bad:true,text:"⚠️ "+text});
+  if(!k) return {bad:false,text:""};
+  if(/\s/.test(k)) return bad("Trong mã có khoảng trắng. Xoá sạch ô này rồi dán lại.");
+  if(!k.startsWith("stc-")) return bad("Mã phải bắt đầu bằng stc- viết thường. Xoá sạch ô này rồi dán lại.");
+  if(k.length!==36) return bad("Mã đang có "+k.length+" ký tự, phải đủ 36. Xoá sạch ô này rồi dán lại.");
+  if(!/^[0-9a-f]+$/.test(k.slice(4))) return bad("Trong mã có chữ lạ. Sau stc- chỉ có số và các chữ a đến f viết thường.");
+  return {bad:false,text:"Đủ 36 ký tự, đúng dạng. Bấm nút dưới để thử."};
 }
 function vSettingsKeep(y){ vSettings(); window.scrollTo(0,y); }
 function catRow(c){
